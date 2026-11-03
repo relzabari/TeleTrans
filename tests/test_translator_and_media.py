@@ -7,7 +7,7 @@ from deep_translator.exceptions import TooManyRequests
 from telethon.tl.types import MessageMediaDocument, MessageMediaPhoto
 
 from app.media import is_supported_media
-from app.translator import is_arabic_text, translate_to_hebrew
+from app.translator import AzureTranslationError, is_arabic_text, translate_to_hebrew
 
 
 class TranslatorAndMediaTests(unittest.TestCase):
@@ -45,7 +45,6 @@ class TranslatorAndMediaTests(unittest.TestCase):
         ):
             self.assertEqual("שלום", translate_to_hebrew("مرحبا"))
 
-        response.raise_for_status.assert_called_once()
         request = post.call_args
         self.assertEqual("https://api.example/translate", request.args[0])
         self.assertEqual(
@@ -93,6 +92,57 @@ class TranslatorAndMediaTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "unexpected response"):
                 translate_to_hebrew("مرحبا")
+
+    def test_azure_http_error_includes_safe_diagnostics(self):
+        response = MagicMock(status_code=403, ok=False)
+        response.json.return_value = {
+            "error": {"code": "403001", "message": "Free quota exceeded"}
+        }
+        response.headers = {"X-RequestId": "azure-request-123"}
+        environment = {
+            "TRANSLATION_PROVIDER": "azure",
+            "AZURE_TRANSLATOR_KEY": "super-secret-key",
+            "AZURE_TRANSLATOR_REGION": "global",
+            "AZURE_TRANSLATOR_ENDPOINT": "https://api.example",
+        }
+
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch("app.translator.requests.post", return_value=response),
+        ):
+            with self.assertRaises(AzureTranslationError) as raised:
+                translate_to_hebrew("مرحبا")
+
+        diagnostic = str(raised.exception)
+        self.assertIn("HTTP 403", diagnostic)
+        self.assertIn("code=403001", diagnostic)
+        self.assertIn("message=Free quota exceeded", diagnostic)
+        self.assertIn("request_id=azure-request-123", diagnostic)
+        self.assertNotIn("super-secret-key", diagnostic)
+
+    def test_azure_non_json_error_does_not_log_response_body(self):
+        response = MagicMock(status_code=502, ok=False)
+        response.json.side_effect = ValueError("not json")
+        response.headers = {}
+        response.text = "sensitive proxy response"
+        environment = {
+            "TRANSLATION_PROVIDER": "azure",
+            "AZURE_TRANSLATOR_KEY": "secret",
+            "AZURE_TRANSLATOR_REGION": "global",
+            "AZURE_TRANSLATOR_ENDPOINT": "https://api.example",
+        }
+
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch("app.translator.requests.post", return_value=response),
+        ):
+            with self.assertRaises(AzureTranslationError) as raised:
+                translate_to_hebrew("مرحبا")
+
+        diagnostic = str(raised.exception)
+        self.assertIn("HTTP 502", diagnostic)
+        self.assertIn("code=unknown", diagnostic)
+        self.assertNotIn("sensitive proxy response", diagnostic)
 
     def test_supported_media_recognizes_photos_and_documents_only(self):
         self.assertTrue(

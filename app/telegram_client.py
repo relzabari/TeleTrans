@@ -151,11 +151,12 @@ async def process_message(client: TelegramClient, config: BotConfig, event: Any)
             raise
         except Exception as exc:
             logger.error(
-                "Could not translate message %s after %s attempts (%s); "
+                "Could not translate message %s after %s attempts (%s: %s); "
                 "sending untranslated fallback",
                 getattr(event, "id", "unknown"),
                 TRANSLATION_ATTEMPTS,
                 type(exc).__name__,
+                exc,
             )
             username_suffix = f" (@{str(username).lstrip('@')})" if username else ""
             fallback = (
@@ -186,9 +187,10 @@ async def process_message(client: TelegramClient, config: BotConfig, event: Any)
             raise
         except Exception as exc:
             logger.warning(
-                "Could not translate source title %r (%s); using original title",
+                "Could not translate source title %r (%s: %s); using original title",
                 title,
                 type(exc).__name__,
+                exc,
             )
             translated_title = title
         message = build_message(
@@ -327,11 +329,12 @@ async def _translate_with_retry_locked(text: str, purpose: str) -> str:
             if regular_failures == TRANSLATION_ATTEMPTS:
                 break
             logger.warning(
-                "Could not translate %s on attempt %s/%s (%s); retrying",
+                "Could not translate %s on attempt %s/%s (%s: %s); retrying",
                 purpose,
                 regular_failures,
                 TRANSLATION_ATTEMPTS,
                 type(exc).__name__,
+                exc,
             )
 
     assert last_error is not None
