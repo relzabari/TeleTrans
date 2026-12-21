@@ -8,6 +8,20 @@ from app.archive import MessageArchive
 
 
 class MessageArchiveTests(unittest.IsolatedAsyncioTestCase):
+    def test_enabled_archive_constructs_real_sync_client_without_network(self):
+        from supabase import Client
+
+        with (
+            patch.dict(os.environ, {"MESSAGE_ARCHIVE_ENABLED": "true"}, clear=True),
+            patch("httpx.Client.send", side_effect=AssertionError("Unexpected network request")) as send,
+        ):
+            archive = MessageArchive.from_environment("https://example.invalid", "dummy")
+
+        self.assertIsNotNone(archive)
+        self.assertIsInstance(archive.client, Client)
+        self.assertEqual(archive.client.options.postgrest_client_timeout, 3)
+        send.assert_not_called()
+
     def test_disabled_by_default_even_with_credentials(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(MessageArchive.from_environment("url", "key"))

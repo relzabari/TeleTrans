@@ -17,8 +17,7 @@ class MessageArchive:
         try:
             if not url or not key:
                 raise ValueError("Missing Supabase configuration")
-            from supabase import create_client
-            from supabase.lib.client_options import ClientOptions
+            from supabase import ClientOptions, create_client
 
             return cls(create_client(url, key, options=ClientOptions(
                 postgrest_client_timeout=3
