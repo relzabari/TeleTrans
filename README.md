@@ -147,3 +147,13 @@ timeout and may add processing latency while enabled.
 
 To roll back, set `MESSAGE_ARCHIVE_ENABLED=false` and restart. Existing archive
 rows are retained.
+
+## Private archive reader
+
+Open `/reader` on the TeleTrans service and sign in with the existing admin
+credentials. The reader is read-only, uses the same origin as the API, and
+requires the archive migration. It lists configured channels with a resolved
+Telegram chat ID. Supabase credentials stay on the server.
+
+For local checks without starting the Telegram bot or querying Supabase, run
+`python -m unittest discover -s tests -p test_reader.py -v`.

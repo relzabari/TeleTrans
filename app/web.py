@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
@@ -169,6 +169,61 @@ async def admin_config(
     _admin: Annotated[str, Depends(require_admin)],
 ) -> dict:
     return await get_admin_store().get_configuration()
+
+
+READER_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+
+@app.get("/reader", response_class=HTMLResponse)
+async def reader_page(_admin: Annotated[str, Depends(require_admin)]) -> HTMLResponse:
+    return HTMLResponse(
+        Path(__file__).with_name("reader.html").read_text(encoding="utf-8"),
+        headers=READER_HEADERS,
+    )
+
+
+@app.get("/api/reader/channels")
+async def reader_channels(_admin: Annotated[str, Depends(require_admin)]) -> JSONResponse:
+    try:
+        config = await get_admin_store().get_configuration()
+        channels = [
+            {"id": str(row["source_chat_id"]),
+             "name": row.get("display_name") or row["username"]}
+            for row in config["channels"] if row.get("source_chat_id") is not None
+        ]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Archive channels unavailable") from exc
+    return JSONResponse(channels, headers=READER_HEADERS)
+
+
+@app.get("/api/reader/messages")
+def reader_messages(
+    _admin: Annotated[str, Depends(require_admin)],
+    channel: Annotated[int, Query(ge=-(2**63), le=2**63-1)],
+    before: Annotated[int | None, Query(gt=0, le=2**63-1)] = None,
+) -> JSONResponse:
+    try:
+        query = get_admin_store().client.table("message_archive").select(
+            "source_message_id,sent_at,original_text,translated_text,"
+            "translation_status,matched_keywords,media_type"
+        ).eq("source_chat_id", channel)
+        if before is not None:
+            query = query.lt("source_message_id", before)
+        rows = query.order("source_message_id", desc=True).limit(31).execute().data
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Archive messages unavailable") from exc
+    page = rows[:30]
+    for row in page:
+        row["source_message_id"] = str(row["source_message_id"])
+    return JSONResponse(
+        {"messages": list(reversed(page)),
+         "before": page[-1]["source_message_id"] if len(rows) > 30 else None},
+        headers=READER_HEADERS,
+    )
 
 
 @app.post("/api/admin/channels", status_code=201)

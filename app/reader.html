@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeleTrans — ארכיון קריאה</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f4;color:#172c28;font:1rem/1.65 system-ui,sans-serif}
+main{max-width:72rem;margin:auto;padding:clamp(1rem,4vw,3rem)}
+header{border-bottom:2px solid #a9bdb6;padding-bottom:1rem;margin-bottom:1.25rem}
+.brand{color:#245c4f;font-weight:800}h1{font-size:clamp(1.85rem,5vw,3rem);margin:0}p{margin:.35rem 0}
+.controls{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}button,select{font:inherit;border:1px solid #59786f;border-radius:.45rem;background:white;color:inherit;padding:.4rem .65rem}
+button{cursor:pointer}button:disabled{opacity:.6;cursor:default}#older{margin:.75rem 0}
+article{margin:0 0 .85rem;border:1px solid #bed0c9;border-radius:.7rem;background:white;overflow:hidden}
+.meta{padding:.55rem .85rem;background:#e5efeb;color:#25463d;display:flex;gap:.6rem;flex-wrap:wrap}
+.pair{display:grid;grid-template-columns:1fr 1fr}.pane{min-width:0;padding:.85rem}.original{border-inline-start:1px solid #d1dfda}
+.copy{white-space:pre-wrap;overflow-wrap:anywhere}.label{font-weight:700;color:#285a4e}
+.mobile-source{display:none}summary{cursor:pointer}.keywords{overflow-wrap:anywhere}
+@media(max-width:44rem){.pair{display:block}.desktop-source{display:none}.mobile-source{display:block;border-inline-start:0;border-top:1px solid #d1dfda}}
+</style>
+<main>
+<header><div class="brand" dir="ltr" style="text-align:right">TeleTrans</div><h1>ארכיון קריאה</h1>
+<p>הודעות מטלגרם, לפי ערוץ ובסדר הפרסום המקורי.</p></header>
+<div class="controls"><label for="channels">ערוץ מקור</label><select id="channels" disabled></select><button id="refresh" type="button" disabled>רענון</button></div>
+<p id="status" role="status" aria-live="polite"></p>
+<button id="older" type="button" hidden>טעינת הודעות קודמות</button>
+<section id="messages" aria-label="הודעות"></section>
+</main>
+<script>
+const picker = document.querySelector('#channels'), statusLine = document.querySelector('#status');
+const list = document.querySelector('#messages'), older = document.querySelector('#older');
+const refresh = document.querySelector('#refresh');
+const date = new Intl.DateTimeFormat('he-IL', {dateStyle:'short',timeStyle:'short',timeZone:'Asia/Jerusalem'});
+let cursor = null, generation = 0;
+function node(tag, value, cls) {
+  const element = document.createElement(tag);
+  if (value != null) element.textContent = value;
+  if (cls) element.className = cls;
+  return element;
+}
+function card(row) {
+  const item = node('article'), meta = node('div', null, 'meta');
+  const time = new Date(row.sent_at);
+  meta.append(node('span', row.sent_at && !isNaN(time) ? date.format(time) : 'זמן המקור לא זמין'));
+  if (row.matched_keywords?.length) meta.append(node('span', 'חשוב: ' + row.matched_keywords.join(', '), 'keywords'));
+  const pair = node('div', null, 'pair'), translation = node('div', null, 'pane');
+  const translationText = row.translated_text ?? (row.translation_status === 'failed'
+    ? 'התרגום נכשל.' : 'אין תרגום להודעה זו.');
+  translation.append(node('div', 'תרגום לעברית', 'label'), node('p', translationText, 'copy'));
+  const original = row.original_text || (row.media_type ? 'הודעת מדיה ללא טקסט.' : 'אין טקסט מקורי.');
+  const source = node('div', null, 'pane original desktop-source');
+  const sourceText = node('p', original, 'copy'); sourceText.dir = 'auto';
+  source.append(node('div', 'מקור', 'label'), sourceText);
+  const details = node('details', null, 'pane original mobile-source');
+  details.append(node('summary', 'הצגת המקור'), sourceText.cloneNode(true));
+  pair.append(translation, source, details); item.append(meta, pair);
+  return item;
+}
+async function read(path) {
+  const response = await fetch(path, {cache:'no-store'});
+  if (!response.ok) throw new Error('request failed');
+  return response.json();
+}
+async function load(previous = false) {
+  const current = ++generation;
+  if (!previous) {cursor = null; list.replaceChildren(); older.hidden = true;}
+  const query = new URLSearchParams({channel:picker.value});
+  if (previous && cursor) query.set('before', cursor);
+  older.disabled = true; statusLine.textContent = 'טוען הודעות…';
+  try {
+    const data = await read('/api/reader/messages?' + query);
+    if (current !== generation) return;
+    const anchor = previous ? list.firstElementChild : null;
+    const top = anchor?.getBoundingClientRect().top;
+    list.prepend(...data.messages.map(card));
+    if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - top);
+    cursor = data.before; older.hidden = !cursor;
+    statusLine.textContent = list.childElementCount ? '' : 'עדיין אין הודעות בארכיון לערוץ הזה.';
+    if (!previous) list.lastElementChild?.scrollIntoView({block:'nearest'});
+  } catch {
+    if (current === generation) statusLine.textContent = 'טעינת ההודעות נכשלה. אפשר לנסות שוב.';
+  } finally {if (current === generation) older.disabled = false;}
+}
+picker.addEventListener('change', () => load());
+refresh.addEventListener('click', () => picker.disabled ? loadChannels() : load());
+older.addEventListener('click', () => load(true));
+async function loadChannels() {
+  statusLine.textContent = 'טוען ערוצים…';
+  try {
+    const channels = await read('/api/reader/channels');
+    picker.replaceChildren();
+    for (const channel of channels) {
+      const option = node('option', channel.name); option.value = channel.id; picker.append(option);
+    }
+    if (!channels.length) {statusLine.textContent = 'אין ערוצי מקור זמינים לקריאה.'; return;}
+    picker.disabled = false; load();
+  } catch {statusLine.textContent = 'טעינת הערוצים נכשלה. נסה לרענן.';}
+  finally {refresh.disabled = false;}
+}
+loadChannels();
+</script>
+</html>
