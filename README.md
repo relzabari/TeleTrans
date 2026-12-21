@@ -130,3 +130,20 @@ Run:
 ```bash
 python -m unittest discover -s tests -v
 ```
+## Optional message archive
+
+The archive is disabled by default. To enable it later, apply
+`supabase/migrations/004_message_archive.sql` to the intended Supabase project,
+then set `MESSAGE_ARCHIVE_ENABLED=true` alongside the existing server-side
+`SUPABASE_URL` and `SUPABASE_KEY` and restart the service. The table is not
+available to anonymous or authenticated browser clients.
+
+Check that newly processed messages appear in `public.message_archive` and
+continue to arrive in Telegram as before. This does not reset checkpoints or
+replay messages already processed. Archive write failures are logged and do
+not block Telegram processing or checkpoint advancement; failed writes can
+leave gaps and are not replayed automatically. Archive writes have a short
+timeout and may add processing latency while enabled.
+
+To roll back, set `MESSAGE_ARCHIVE_ENABLED=false` and restart. Existing archive
+rows are retained.

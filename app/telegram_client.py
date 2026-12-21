@@ -11,6 +11,7 @@ from telethon import TelegramClient, events
 from telethon.errors import FloodWaitError
 from telethon.sessions import StringSession
 
+from app.archive import MessageArchive
 from app.config import BotConfig
 from app.completion import CompletionManager
 from app.formatter import (
@@ -138,7 +139,10 @@ def _normalize_dialog_title(value: str) -> str:
     return " ".join(without_formatting.split())
 
 
-async def process_message(client: TelegramClient, config: BotConfig, event: Any) -> None:
+async def process_message(
+    client: TelegramClient, config: BotConfig, event: Any, *,
+    archive: MessageArchive | None = None,
+) -> None:
     text = event.raw_text or ""
     if text and is_arabic_text(text):
         chat = await event.get_chat()
@@ -173,6 +177,8 @@ async def process_message(client: TelegramClient, config: BotConfig, event: Any)
             matches = find_matching_keywords(
                 text, "", getattr(config, "important_keywords", [])
             )
+            if archive is not None:
+                await archive.save(event, text, "failed", matches=matches)
             important_destination = getattr(config, "important_destination", None)
             if matches and important_destination:
                 await send_text_chunks(
@@ -208,6 +214,8 @@ async def process_message(client: TelegramClient, config: BotConfig, event: Any)
         matches = find_matching_keywords(
             text, translated, getattr(config, "important_keywords", [])
         )
+        if archive is not None:
+            await archive.save(event, text, "translated", translated, matches)
         important_destination = getattr(config, "important_destination", None)
         important_message = (
             build_important_message(message, matches)
@@ -243,6 +251,8 @@ async def process_message(client: TelegramClient, config: BotConfig, event: Any)
             await send_text_chunks(client, config.destination, message)
             if important_message:
                 await send_text_chunks(client, important_destination, important_message)
+    elif archive is not None:
+        await archive.save(event, text, "not_applicable")
 
 
 async def send_server_side_media_or_fallback(

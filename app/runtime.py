@@ -5,6 +5,7 @@ import logging
 from contextlib import suppress
 from typing import Any
 
+from app.archive import MessageArchive
 from app.checkpoints import FileCheckpointStore, SupabaseCheckpointStore
 from app.completion import CompletionManager
 from app.config import BotConfig, load_config
@@ -115,12 +116,14 @@ class BotRuntime:
                 )
 
             store = self._create_checkpoint_store(config)
+            archive = MessageArchive.from_environment(config.supabase_url, config.supabase_key)
+            archive_options = {"archive": archive} if archive is not None else {}
             self.completion = CompletionManager(
                 client=self.client,
                 source_channels=config.source_channels,
                 store=store,
                 process_message=lambda message: process_message(
-                    self.client, config, message
+                    self.client, config, message, **archive_options
                 ),
                 backfill_days=config.backfill_days,
             )
