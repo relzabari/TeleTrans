@@ -174,6 +174,46 @@ async def admin_config(
 
 
 READER_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+READER_FIELDS = (
+    "source_chat_id,source_message_id,sent_at,original_text,translated_text,"
+    "translation_status,matched_keywords,media_type"
+)
+
+
+def reader_row(row: dict) -> dict:
+    return {**row, "source_chat_id": str(row["source_chat_id"]),
+            "source_message_id": str(row["source_message_id"])}
+
+
+@app.get("/api/reader/neighbors")
+def reader_neighbors(
+    _admin: Annotated[str, Depends(require_admin)],
+    channel: Annotated[int, Query(ge=-(2**63), lt=2**63)],
+    message: Annotated[int, Query(gt=0, lt=2**63)],
+) -> JSONResponse:
+    try:
+        client = get_admin_store().client
+
+        def same_channel():
+            return client.table("message_archive").select(READER_FIELDS).eq(
+                "source_chat_id", channel
+            )
+
+        if not same_channel().eq("source_message_id", message).limit(1).execute().data:
+            raise HTTPException(404, "Archive message not found")
+        older = (same_channel().lt("source_message_id", message)
+                 .order("source_message_id", desc=True).limit(3).execute().data)
+        newer = (same_channel().gt("source_message_id", message)
+                 .order("source_message_id").limit(3).execute().data)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Archive context unavailable") from exc
+    return JSONResponse(
+        {"older": [reader_row(row) for row in older],
+         "newer": [reader_row(row) for row in reversed(newer)]},
+        headers=READER_HEADERS,
+    )
 
 
 @app.get("/reader", response_class=HTMLResponse)
@@ -222,10 +262,7 @@ def reader_messages(
     except (ValueError, TypeError):
         raise HTTPException(422, "Invalid archive filter or cursor") from None
     try:
-        query = get_admin_store().client.table("message_archive").select(
-            "source_chat_id,source_message_id,sent_at,original_text,translated_text,"
-            "translation_status,matched_keywords,media_type"
-        )
+        query = get_admin_store().client.table("message_archive").select(READER_FIELDS)
         if source is not None:
             query = query.eq("source_chat_id", source)
         if channel == "important":
@@ -252,8 +289,7 @@ def reader_messages(
         last = page[-1]
         next_cursor = json.dumps([last["sent_at"], last["source_chat_id"], last["source_message_id"]])
     return JSONResponse(
-        {"messages": [{**row, "source_chat_id": str(row["source_chat_id"]),
-                       "source_message_id": str(row["source_message_id"])} for row in page],
+        {"messages": [reader_row(row) for row in page],
          "before": next_cursor},
         headers=READER_HEADERS,
     )

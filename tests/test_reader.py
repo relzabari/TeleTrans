@@ -22,6 +22,7 @@ class ReaderTests(unittest.TestCase):
     def test_all_reader_routes_require_authentication(self):
         with patch("app.web.get_admin_store") as store:
             for path in ("/reader", "/api/reader/channels",
+                         "/api/reader/neighbors?channel=-1001&message=20",
                          "/api/reader/messages?channel=-1001"):
                 self.assertEqual(self.client.get(path).status_code, 401)
             store.assert_not_called()
@@ -77,3 +78,40 @@ class ReaderTests(unittest.TestCase):
                 self.assertEqual(response.json(), {"messages": [], "before": None})
         query.eq.assert_not_called()
         query.neq.assert_called_once_with("matched_keywords", "{}")
+
+    def test_neighbors_use_source_channel_and_exclude_anchor(self):
+        store = Mock()
+        select = store.client.table.return_value.select.return_value
+        scoped = select.eq.return_value
+        def row(mid):
+            return {"source_chat_id": -1001, "source_message_id": mid}
+        scoped.eq.return_value.limit.return_value.execute.return_value.data = [row(20)]
+        for op, ids in (("lt", [19, 14, 11]), ("gt", [21, 25, 28])):
+            branch = getattr(scoped, op).return_value
+            branch.order.return_value.limit.return_value.execute.return_value.data = [
+                row(mid) for mid in ids
+            ]
+        with patch("app.web.get_admin_store", return_value=store):
+            response = self.client.get("/api/reader/neighbors?channel=-1001&message=20",
+                                       auth=self.credentials)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(select.eq.call_count, 3)
+        for call in select.eq.call_args_list:
+            self.assertEqual(call.args, ("source_chat_id", -1001))
+        scoped.lt.assert_called_once_with("source_message_id", 20)
+        scoped.gt.assert_called_once_with("source_message_id", 20)
+        data = response.json()
+        self.assertEqual([r["source_message_id"] for r in data["older"]], ["19", "14", "11"])
+        self.assertEqual([r["source_message_id"] for r in data["newer"]], ["28", "25", "21"])
+
+    def test_neighbors_missing_anchor_does_not_query_surroundings(self):
+        store = Mock()
+        scoped = store.client.table.return_value.select.return_value.eq.return_value
+        scoped.eq.return_value.limit.return_value.execute.return_value.data = []
+        with patch("app.web.get_admin_store", return_value=store):
+            response = self.client.get("/api/reader/neighbors?channel=-1001&message=20",
+                                       auth=self.credentials)
+        self.assertEqual(response.status_code, 404)
+        scoped.lt.assert_not_called()
+        scoped.gt.assert_not_called()

@@ -18,6 +18,9 @@ th{background:#e5efeb;color:#25463d}
 .copy{width:45%;white-space:pre-wrap;overflow-wrap:anywhere}
 .channel,.keywords{font-size:.875rem;color:#285a4e;white-space:normal}
 .keywords{display:block}
+.neighbors-toggle{display:block;margin-top:.35rem;font-size:.875rem}
+.neighbors-panel>td{background:#f1f5f4}
+.neighbors-heading td{background:#e5efeb;font-weight:700}
 </style>
 <main>
 <header><div class="brand" dir="ltr" style="text-align:right">TeleTrans</div><h1>ארכיון קריאה</h1>
@@ -50,7 +53,7 @@ function node(tag, value, cls) {
 function showChannel() {
   return ['all', 'important'].includes(picker.value);
 }
-function messageRow(row) {
+function messageRow(row, allowNeighbors = true) {
   const item = node('tr');
   const time = new Date(row.sent_at);
   const hasTime = row.sent_at && !isNaN(time);
@@ -65,10 +68,58 @@ function messageRow(row) {
   if (row.matched_keywords?.length) {
     translation.append(node('small', 'חשוב: ' + row.matched_keywords.join(', '), 'keywords'));
   }
+  if (allowNeighbors) {
+    const toggle = node('button', 'הצג הודעות סמוכות מאותו ערוץ', 'neighbors-toggle');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.addEventListener('click', () => toggleNeighbors(item, row, toggle));
+    translation.append(toggle);
+  }
   const original = row.original_text || (row.media_type ? 'הודעת מדיה ללא טקסט.' : 'אין טקסט מקורי.');
   const source = node('td', original, 'copy'); source.dir = 'auto';
   item.append(translation, source);
   return item;
+}
+async function toggleNeighbors(item, row, toggle) {
+  if (toggle.getAttribute('aria-expanded') === 'true') {
+    item.nextElementSibling?.remove();
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.textContent = 'הצג הודעות סמוכות מאותו ערוץ';
+    return;
+  }
+  const panel = node('tr', null, 'neighbors-panel');
+  const cell = node('td');
+  cell.colSpan = item.cells.length;
+  const state = node('p', 'טוען הודעות סמוכות…');
+  state.setAttribute('role', 'status');
+  cell.append(state); panel.append(cell); item.after(panel);
+  toggle.setAttribute('aria-expanded', 'true');
+  toggle.textContent = 'הסתר הודעות סמוכות';
+  try {
+    const query = new URLSearchParams({channel:row.source_chat_id, message:row.source_message_id});
+    const data = await read('/api/reader/neighbors?' + query);
+    if (!panel.isConnected) return;
+    if (!data.newer.length && !data.older.length) {
+      state.textContent = 'לא נמצאו הודעות סמוכות זמינות בארכיון.';
+      return;
+    }
+    state.textContent = 'הודעות סמוכות מאותו ערוץ, לא בהכרח חלק מאותה שיחה.';
+    const table = node('table');
+    table.setAttribute('aria-label', 'הודעות סמוכות מאותו ערוץ');
+    table.append(document.querySelector('thead').cloneNode(true));
+    table.querySelector('[id]')?.removeAttribute('id');
+    const body = node('tbody');
+    for (const [label, messages] of [['אחרי ההודעה',data.newer], ['לפני ההודעה',data.older]]) {
+      if (!messages.length) continue;
+      const heading = node('tr', null, 'neighbors-heading');
+      const title = node('td', label); title.colSpan = item.cells.length;
+      heading.append(title);
+      body.append(heading, ...messages.map(message => messageRow(message, false)));
+    }
+    table.append(body); cell.append(table);
+  } catch {
+    state.textContent = 'טעינת ההודעות הסמוכות נכשלה. אפשר לסגור ולנסות שוב.';
+  }
 }
 async function read(path) {
   const response = await fetch(path, {cache:'no-store'});
@@ -86,7 +137,7 @@ async function load(previous = false) {
   try {
     const data = await read('/api/reader/messages?' + query);
     if (current !== generation) return;
-    list.append(...data.messages.map(messageRow));
+    list.append(...data.messages.map(row => messageRow(row)));
     cursor = data.before; older.hidden = !cursor;
     statusLine.textContent = list.childElementCount ? '' : 'עדיין אין הודעות בארכיון לערוץ הזה.';
   } catch {
