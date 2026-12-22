@@ -10,12 +10,14 @@ header{border-bottom:2px solid #a9bdb6;padding-bottom:1rem;margin-bottom:1.25rem
 .brand{color:#245c4f;font-weight:800}h1{font-size:clamp(1.85rem,5vw,3rem);margin:0}p{margin:.35rem 0}
 .controls{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}button,select{font:inherit;border:1px solid #59786f;border-radius:.45rem;background:white;color:inherit;padding:.4rem .65rem}
 button{cursor:pointer}button:disabled{opacity:.6;cursor:default}#older{margin:.75rem 0}
-article{margin:0 0 .85rem;border:1px solid #bed0c9;border-radius:.7rem;background:white;overflow:hidden}
-.meta{padding:.55rem .85rem;background:#e5efeb;color:#25463d;display:flex;gap:.6rem;flex-wrap:wrap}
-.pair{display:grid;grid-template-columns:1fr 1fr}.pane{min-width:0;padding:.85rem}.original{border-inline-start:1px solid #d1dfda}
-.copy{white-space:pre-wrap;overflow-wrap:anywhere}.label{font-weight:700;color:#285a4e}
-.mobile-source{display:none}summary{cursor:pointer}.keywords{overflow-wrap:anywhere}
-@media(max-width:44rem){.pair{display:block}.desktop-source{display:none}.mobile-source{display:block;border-inline-start:0;border-top:1px solid #d1dfda}}
+.table-scroll{overflow-x:auto}
+table{width:100%;min-width:39rem;border-collapse:collapse;background:white;text-align:start}
+th,td{padding:.45rem .65rem;text-align:start;vertical-align:top;border-bottom:1px solid #bed0c9}
+th{background:#e5efeb;color:#25463d}
+.stamp{white-space:nowrap;width:1%;font-variant-numeric:tabular-nums}
+.copy{width:45%;white-space:pre-wrap;overflow-wrap:anywhere}
+.channel,.keywords{font-size:.875rem;color:#285a4e;white-space:normal}
+.keywords{display:block}
 </style>
 <main>
 <header><div class="brand" dir="ltr" style="text-align:right">TeleTrans</div><h1>ארכיון קריאה</h1>
@@ -23,14 +25,20 @@ article{margin:0 0 .85rem;border:1px solid #bed0c9;border-radius:.7rem;backgroun
 <div class="controls"><label for="channels">ערוץ מקור</label><select id="channels" disabled></select><button id="refresh" type="button" disabled>רענון</button></div>
 <p id="filter-note" hidden>הודעות שסומנו לפי מילות המפתח בעת העיבוד. התצוגה אינה אישור מסירה לטלגרם.</p>
 <p id="status" role="status" aria-live="polite"></p>
-<section id="messages" aria-label="הודעות"></section>
+<div class="table-scroll" role="region" aria-label="טבלת הודעות" tabindex="0">
+<table aria-label="הודעות מהארכיון">
+<thead><tr><th scope="col" class="stamp">תאריך</th><th scope="col" class="stamp">שעה</th><th scope="col" id="channel-column" hidden>ערוץ</th><th scope="col">תרגום לעברית</th><th scope="col">הודעה מקורית</th></tr></thead>
+<tbody id="messages"></tbody>
+</table>
+</div>
 <button id="older" type="button" hidden>טעינת הודעות קודמות</button>
 </main>
 <script>
 const picker = document.querySelector('#channels'), statusLine = document.querySelector('#status');
 const list = document.querySelector('#messages'), older = document.querySelector('#older');
 const refresh = document.querySelector('#refresh');
-const date = new Intl.DateTimeFormat('he-IL', {dateStyle:'short',timeStyle:'short',timeZone:'Asia/Jerusalem'});
+const date = new Intl.DateTimeFormat('he-IL', {dateStyle:'short',timeZone:'Asia/Jerusalem'});
+const clock = new Intl.DateTimeFormat('he-IL', {hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Jerusalem'});
 let cursor = null, generation = 0;
 const channelNames = new Map();
 function node(tag, value, cls) {
@@ -39,25 +47,27 @@ function node(tag, value, cls) {
   if (cls) element.className = cls;
   return element;
 }
-function card(row) {
-  const item = node('article'), meta = node('div', null, 'meta');
+function showChannel() {
+  return ['all', 'important'].includes(picker.value);
+}
+function messageRow(row) {
+  const item = node('tr');
   const time = new Date(row.sent_at);
-  if (['all', 'important'].includes(picker.value)) {
-    meta.append(node('span', 'ערוץ: ' + (channelNames.get(row.source_chat_id) ?? row.source_chat_id), 'label'));
+  const hasTime = row.sent_at && !isNaN(time);
+  item.append(node('td', hasTime ? date.format(time) : '—', 'stamp'),
+              node('td', hasTime ? clock.format(time) : '—', 'stamp'));
+  if (showChannel()) {
+    item.append(node('td', channelNames.get(row.source_chat_id) ?? row.source_chat_id, 'channel'));
   }
-  meta.append(node('span', row.sent_at && !isNaN(time) ? date.format(time) : 'זמן המקור לא זמין'));
-  if (row.matched_keywords?.length) meta.append(node('span', 'חשוב: ' + row.matched_keywords.join(', '), 'keywords'));
-  const pair = node('div', null, 'pair'), translation = node('div', null, 'pane');
   const translationText = row.translated_text ?? (row.translation_status === 'failed'
     ? 'התרגום נכשל.' : 'אין תרגום להודעה זו.');
-  translation.append(node('div', 'תרגום לעברית', 'label'), node('p', translationText, 'copy'));
+  const translation = node('td', translationText, 'copy');
+  if (row.matched_keywords?.length) {
+    translation.append(node('small', 'חשוב: ' + row.matched_keywords.join(', '), 'keywords'));
+  }
   const original = row.original_text || (row.media_type ? 'הודעת מדיה ללא טקסט.' : 'אין טקסט מקורי.');
-  const source = node('div', null, 'pane original desktop-source');
-  const sourceText = node('p', original, 'copy'); sourceText.dir = 'auto';
-  source.append(node('div', 'מקור', 'label'), sourceText);
-  const details = node('details', null, 'pane original mobile-source');
-  details.append(node('summary', 'הצגת המקור'), sourceText.cloneNode(true));
-  pair.append(translation, source, details); item.append(meta, pair);
+  const source = node('td', original, 'copy'); source.dir = 'auto';
+  item.append(translation, source);
   return item;
 }
 async function read(path) {
@@ -68,6 +78,7 @@ async function read(path) {
 async function load(previous = false) {
   const current = ++generation;
   document.querySelector('#filter-note').hidden = picker.value !== 'important';
+  document.querySelector('#channel-column').hidden = !showChannel();
   if (!previous) {cursor = null; list.replaceChildren(); older.hidden = true;}
   const query = new URLSearchParams({channel:picker.value});
   if (previous && cursor) query.set('before', cursor);
@@ -75,7 +86,7 @@ async function load(previous = false) {
   try {
     const data = await read('/api/reader/messages?' + query);
     if (current !== generation) return;
-    list.append(...data.messages.map(card));
+    list.append(...data.messages.map(messageRow));
     cursor = data.before; older.hidden = !cursor;
     statusLine.textContent = list.childElementCount ? '' : 'עדיין אין הודעות בארכיון לערוץ הזה.';
   } catch {
