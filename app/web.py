@@ -10,6 +10,8 @@ from functools import lru_cache
 from html import escape
 from pathlib import Path
 from typing import Annotated
+from uuid import UUID
+import re
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
@@ -17,7 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
-from app.admin_store import SupabaseAdminStore
+from app.admin_store import ReaderGrantError, SupabaseAdminStore
 from app.completion import telegram_chat_id
 from app.runtime import BotRuntime
 from app.reader_auth import COOKIE, auth_call, contact_link, reader_allowed, require_reader
@@ -202,6 +204,43 @@ def reader_landing():
 def require_json(request: Request):
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
         raise HTTPException(415, "JSON required")
+
+
+@app.get("/api/admin/readers")
+def admin_readers(_admin: Annotated[str, Depends(require_admin)]):
+    try:
+        return JSONResponse(get_admin_store().list_readers(), headers=READER_HEADERS)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "לא ניתן לטעון את רשימת הקוראים") from None
+
+
+@app.post("/api/admin/readers", dependencies=[Depends(require_json)])
+def admin_invite_reader(payload: ReaderEmail, _admin: Annotated[str, Depends(require_admin)]):
+    email = payload.email.strip()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        raise HTTPException(422, "כתובת המייל אינה תקינה")
+    try:
+        reader = get_admin_store().invite_reader(email)
+        return JSONResponse(reader, status_code=201, headers=READER_HEADERS)
+    except ReaderGrantError as exc:
+        raise HTTPException(503, f"ההזמנה נוצרה, אך שמירת ההרשאה נכשלה. בדוק ב-Supabase את המשתמש {exc}.") from None
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "שליחת ההזמנה נכשלה. בדוק את הגדרות המייל ואם כבר קיים חשבון לכתובת.") from None
+
+
+@app.post("/api/admin/readers/{user_id}/revoke", dependencies=[Depends(require_json)])
+def admin_revoke_reader(user_id: UUID, _admin: Annotated[str, Depends(require_admin)]):
+    try:
+        get_admin_store().revoke_reader(str(user_id))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "לא ניתן לבטל את ההרשאה") from None
+    return Response(status_code=204, headers=READER_HEADERS)
 
 
 @app.post("/api/reader/auth/code", dependencies=[Depends(require_json)])

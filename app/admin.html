@@ -64,6 +64,16 @@
       </form>
       <p class="muted">מזהי ערוצי היעד נשמרים בנפרד ואינם משתנים בעת עריכת שמות התצוגה.</p>
     </section>
+    <section class="card" aria-labelledby="readers-heading">
+      <div class="section-head"><h2 id="readers-heading">ניהול קוראים</h2><button id="refresh-readers" type="button" class="secondary">רענן רשימה</button></div>
+      <form id="invite-reader">
+        <label for="reader-email">כתובת מייל לקורא חדש</label>
+        <input id="reader-email" type="email" dir="ltr" maxlength="254" required>
+        <button type="submit">שלח הזמנה</button>
+      </form>
+      <p id="readers-status" role="status"></p>
+      <table><thead><tr><th>מייל</th><th>סטטוס</th><th>פעולה</th></tr></thead><tbody id="reader-rows"></tbody></table>
+    </section>
   </main>
   <script>
     const statusBox=document.getElementById('status');let state={channels:[],keywords:[],settings:null};let healthState=null;
@@ -71,6 +81,40 @@
     const textCell=(value,cls='')=>{const td=document.createElement('td');td.textContent=value??'—';if(cls)td.className=cls;return td};
     const button=(label,cls,action)=>{const el=document.createElement('button');el.type='button';el.textContent=label;el.className=cls;el.onclick=action;return el};
     const show=(message,error=false)=>{statusBox.textContent=message;statusBox.className='status'+(error?' error':'')};
+    const readerStatus=document.getElementById('readers-status');
+    let readersBusy=false;
+    async function readerAction(action,message){
+      if(readersBusy)return;
+      readersBusy=true;
+      readerStatus.textContent='ממתין לתשובה…';
+      try{
+        await action();
+        const readers=await api('/api/admin/readers');
+        const rows=readers.map(reader=>{
+          const row=document.createElement('tr'), actions=document.createElement('td');
+          actions.append(button('בטל גישה','secondary',()=>{
+            if(!confirm('לבטל את גישת הקורא? החשבון לא יימחק.'))return;
+            readerAction(()=>api('/api/admin/readers/'+encodeURIComponent(reader.id)+'/revoke',{method:'POST'}),'הגישה בוטלה.');
+          }));
+          row.append(textCell(reader.email||reader.id),textCell(reader.signed_in?'מורשה — התחבר בעבר':'מורשה — טרם התחבר'),actions);
+          return row;
+        });
+        document.getElementById('reader-rows').replaceChildren(...rows);
+        readerStatus.textContent=message||(!readers.length?'אין קוראים מורשים.':'');
+      }catch(error){readerStatus.textContent=error.message}
+      finally{readersBusy=false}
+    }
+    document.getElementById('refresh-readers').onclick=()=>readerAction(()=>{});
+    document.getElementById('invite-reader').onsubmit=event=>{
+      event.preventDefault();
+      const input=document.getElementById('reader-email');
+      if(!confirm('לשלוח הזמנה ולהעניק גישת קריאה לכתובת '+input.value+'?'))return;
+      readerAction(async()=>{
+        await api('/api/admin/readers',{method:'POST',body:JSON.stringify({email:input.value})});
+        input.value='';
+      },'ההזמנה נשלחה והרשאת הקריאה נשמרה.');
+    };
+    readerAction(()=>{});
     const stateLabel=value=>({ready:'מוכן',syncing:'מסנכרן',starting:'מתחיל',initialized:'אותחל',error:'שגיאה',stopped:'עצור'})[value]||value||'לא ידוע';
     const formatTime=value=>value?value.replace('T',' ').replace(/\.\d+(?=[+-])?/,''):'—';
     function metric(label,value){const box=document.createElement('div');box.className='metric';const labelEl=document.createElement('div');labelEl.className='metric-label';labelEl.textContent=label;const valueEl=document.createElement('div');valueEl.className='metric-value';valueEl.textContent=value??'—';box.append(labelEl,valueEl);return box;}

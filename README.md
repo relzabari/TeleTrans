@@ -187,5 +187,13 @@ Before deploying:
    blocks subsequent protected requests, even with an unexpired cookie.
    Readers sign in again when the session expires.
 
+For Reader management in `/admin`, also apply
+`supabase/migrations/006_reader_management.sql`. The panel lists currently
+approved readers, invites new Supabase Auth users and records their grants.
+Revoking access removes the grant only. Existing Auth accounts can be
+re-approved using the SQL insert above. If an invitation succeeds but saving
+the grant fails, use the reported UUID to add the grant after fixing the
+database permissions; do not send a duplicate invitation.
+
 For local checks without starting the Telegram bot or querying Supabase, run
 `python -m unittest discover -s tests -p test_reader.py -v`.
