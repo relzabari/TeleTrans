@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>כניסה</title>
+<style>
+body{background:#f1f5f4;color:#172c28;font:1rem/1.6 system-ui,sans-serif;margin:0;padding:2rem 1rem}
+main{max-width:27rem;margin:8vh auto;background:white;padding:1.5rem;border:1px solid #bed0c9;border-radius:.7rem}
+a{color:#215c50}summary{cursor:pointer;margin-top:1rem}
+form{display:grid;gap:.5rem;margin-top:.75rem}input,button{font:inherit;padding:.45rem}
+</style>
+<main>
+<h1>גישה בהזמנה בלבד</h1>
+<p>{{CONTACT}}</p>
+<details id="signin">
+<summary>כניסה למשתמשים מורשים</summary>
+<form id="send">
+<label for="email">כתובת מייל</label>
+<input id="email" type="email" dir="ltr" required maxlength="254" autocomplete="email">
+<button>שליחת קוד כניסה</button>
+</form>
+<form id="verify">
+<label for="code">קוד כניסה</label>
+<input id="code" dir="ltr" required pattern="[0-9]{6,10}" inputmode="numeric" autocomplete="one-time-code">
+<button>כניסה</button>
+</form>
+</details>
+<button type="button" id="invite" hidden>אישור הזמנה</button>
+<p id="status" role="status"></p>
+</main>
+<script>
+const statusLine = document.querySelector('#status');
+const email = () => document.querySelector('#email').value;
+const hash = new URLSearchParams(location.hash.slice(1));
+const invite = hash.get('invite');
+if (location.hash) history.replaceState(null, '', location.pathname);
+async function submit(action, data, button, done) {
+  button.disabled = true;
+  statusLine.textContent = 'ממתין לתשובה…';
+  try {
+    const response = await fetch('/api/reader/auth/' + action, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+    });
+    if (!response.ok) throw new Error();
+    done();
+  } catch {
+    statusLine.textContent = 'לא הצלחנו להשלים את הפעולה. בדקו את הקוד או פנו למנהל.';
+  } finally {button.disabled = false;}
+}
+const enter = () => location.replace('/reader');
+document.querySelector('#send').onsubmit = event => {
+  event.preventDefault();
+  submit('code', {email:email()}, event.submitter, () => {
+    statusLine.textContent = 'אם הכתובת קיימת, יישלח אליה קוד כניסה.';
+  });
+};
+document.querySelector('#verify').onsubmit = event => {
+  event.preventDefault();
+  if (!document.querySelector('#email').reportValidity()) return;
+  submit('verify', {email:email(), token:document.querySelector('#code').value}, event.submitter, enter);
+};
+if (invite) {
+  const button = document.querySelector('#invite');
+  button.hidden = false;
+  button.onclick = () => submit('invite', {token_hash:invite}, button, enter);
+}
+</script>
+</html>

@@ -28,6 +28,7 @@ th{background:#e5efeb;color:#25463d}
 <div class="controls"><label for="channels">ערוץ מקור</label><select id="channels" disabled></select><button id="refresh" type="button" disabled>רענון</button></div>
 <p id="filter-note" hidden>הודעות שסומנו לפי מילות המפתח בעת העיבוד. התצוגה אינה אישור מסירה לטלגרם.</p>
 <p id="status" role="status" aria-live="polite"></p>
+<button type="button" id="reader-logout">יציאה</button>
 <div class="table-scroll" role="region" aria-label="טבלת הודעות" tabindex="0">
 <table aria-label="הודעות מהארכיון">
 <thead><tr><th scope="col" class="stamp">תאריך</th><th scope="col" class="stamp">שעה</th><th scope="col" id="channel-column" hidden>ערוץ</th><th scope="col">תרגום לעברית</th><th scope="col">הודעה מקורית</th></tr></thead>
@@ -123,9 +124,16 @@ async function toggleNeighbors(item, row, toggle) {
 }
 async function read(path) {
   const response = await fetch(path, {cache:'no-store'});
+  if ([401, 403].includes(response.status)) location.replace('/');
   if (!response.ok) throw new Error('request failed');
   return response.json();
 }
+document.querySelector('#reader-logout').onclick = async () => {
+  const response = await fetch('/api/reader/auth/logout', {
+    method:'POST', headers:{'Content-Type':'application/json'}
+  });
+  if (response.ok) location.replace('/');
+};
 async function load(previous = false) {
   const current = ++generation;
   document.querySelector('#filter-note').hidden = picker.value !== 'important';

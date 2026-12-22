@@ -157,10 +157,35 @@ to `false` to stop applying it to new rows; this does not undo saved corrections
 
 ## Private archive reader
 
-Open `/reader` on the TeleTrans service and sign in with the existing admin
-credentials. The reader is read-only, uses the same origin as the API, and
-requires the archive migration. It lists configured channels with a resolved
-Telegram chat ID. Supabase credentials stay on the server.
+The public page at `/` and `/reader` shows only a contact link and a collapsed
+sign-in form. Reader accounts cannot manage TeleTrans; `/admin` still uses its
+separate credentials. Approved readers can read the whole archive, not just
+the currently selected channel.
+
+Before deploying:
+
+1. Apply `005_reader_members.sql` after the archive migration. Set
+   `SUPABASE_PUBLISHABLE_KEY` and `READER_ACCESS_EMAIL` in Render. Keep the
+   existing server-only `SUPABASE_KEY`. Reader cookies require HTTPS.
+2. In Supabase Auth, disable **Allow new users to sign up** and set the Site URL
+   to the public HTTPS origin of TeleTrans. Configure email delivery for invited
+   addresses and verify it before onboarding readers.
+3. Set the **Invite user** email template to link to
+   `{{ .SiteURL }}/reader#invite={{ .TokenHash }}` (use a Site URL without a
+   trailing slash). Set the **Magic link** template to show `{{ .Token }}` as
+   the return sign-in code rather than a sign-in link.
+4. Invite the user from Supabase **Authentication → Users**. Copy their user
+   UUID and grant access in the SQL Editor:
+
+   ```sql
+   insert into public.reader_members (user_id) values ('<user UUID>')
+   on conflict do nothing;
+   ```
+
+   Have the user accept the invitation after the grant is in place. Removing
+   their row with `delete from public.reader_members where user_id = '<user UUID>';`
+   blocks subsequent protected requests, even with an unexpired cookie.
+   Readers sign in again when the session expires.
 
 For local checks without starting the Telegram bot or querying Supabase, run
 `python -m unittest discover -s tests -p test_reader.py -v`.

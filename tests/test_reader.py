@@ -6,12 +6,22 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi.testclient import TestClient
 
 from app.web import app
+from app.reader_auth import COOKIE
 
 
 class ReaderTests(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(app)
+        self.client = TestClient(app, base_url="https://testserver")
         self.credentials = ("reader", "password")
+        self.client.cookies.set(COOKIE, "test-token")
+        checks = patch("app.reader_auth.auth_call", return_value=Mock(
+            status_code=200, **{"json.return_value": {"id": "reader-id"}}
+        ))
+        membership = patch("app.reader_auth.reader_allowed", return_value=True)
+        checks.start()
+        self.membership = membership.start()
+        self.addCleanup(checks.stop)
+        self.addCleanup(membership.stop)
         env = patch.dict("os.environ", {
             "ADMIN_USERNAME": self.credentials[0],
             "ADMIN_PASSWORD": self.credentials[1],
@@ -21,11 +31,51 @@ class ReaderTests(unittest.TestCase):
 
     def test_all_reader_routes_require_authentication(self):
         with patch("app.web.get_admin_store") as store:
-            for path in ("/reader", "/api/reader/channels",
+            self.client.cookies.clear()
+            for path in ("/api/reader/channels",
                          "/api/reader/neighbors?channel=-1001&message=20",
                          "/api/reader/messages?channel=-1001"):
                 self.assertEqual(self.client.get(path).status_code, 401)
             store.assert_not_called()
+
+    def test_public_landing_and_revocation_with_same_session(self):
+        with patch.dict("os.environ", {"READER_ACCESS_EMAIL": "access@example.com"}):
+            visitor = TestClient(app, base_url="https://testserver")
+            for path in ("/", "/reader"):
+                page = visitor.get(path)
+                self.assertIn("mailto:access@example.com", page.text)
+                self.assertNotIn("ארכיון קריאה", page.text)
+        self.assertEqual(self.client.get("/reader").status_code, 200)
+        self.assertEqual(self.client.get("/admin").status_code, 401)
+        self.assertEqual(self.client.get("/api/admin/config").status_code, 401)
+        self.assertEqual(self.client.post("/api/admin/channels",
+                                         json={"username": "test"}).status_code, 401)
+        self.membership.return_value = False
+        with patch("app.web.get_admin_store") as store:
+            for path in ("/api/reader/channels", "/api/reader/messages?channel=all",
+                         "/api/reader/neighbors?channel=-1001&message=20"):
+                self.assertEqual(self.client.get(path).status_code, 403)
+            store.assert_not_called()
+
+    def test_login_never_creates_users_and_checks_membership_before_cookie(self):
+        with (patch("app.web.auth_call") as auth,
+              patch("app.web.reader_allowed", self.membership)):
+            auth.return_value.status_code = 200
+            self.client.post("/api/reader/auth/code", json={"email": "reader@example.com"})
+            auth.assert_called_once_with("otp", {"email": "reader@example.com", "create_user": False})
+            auth.return_value.json.return_value = {
+                "user": {"id": "reader-id"}, "access_token": "test-token", "expires_in": 3600
+            }
+            self.membership.return_value = False
+            self.assertEqual(self.client.post("/api/reader/auth/verify", json={
+                "email": "reader@example.com", "token": "123456"
+            }).status_code, 403)
+            self.membership.return_value = True
+            response = self.client.post("/api/reader/auth/invite",
+                                        json={"token_hash": "test_invite_token_hash"})
+            self.assertEqual(response.status_code, 200)
+            for attribute in ("Secure", "HttpOnly", "SameSite=strict"):
+                self.assertIn(attribute, response.headers["set-cookie"])
 
     def test_reader_page_and_channel_labels(self):
         store = SimpleNamespace(get_configuration=AsyncMock(return_value={

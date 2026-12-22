@@ -7,11 +7,12 @@ import secrets
 from datetime import datetime
 from contextlib import asynccontextmanager
 from functools import lru_cache
+from html import escape
 from pathlib import Path
 from typing import Annotated
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
@@ -19,6 +20,7 @@ from pydantic import BaseModel, Field
 from app.admin_store import SupabaseAdminStore
 from app.completion import telegram_chat_id
 from app.runtime import BotRuntime
+from app.reader_auth import COOKIE, auth_call, contact_link, reader_allowed, require_reader
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
@@ -174,6 +176,72 @@ async def admin_config(
 
 
 READER_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+
+class ReaderEmail(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class ReaderCode(ReaderEmail):
+    token: str = Field(pattern=r"^[0-9]{6,10}$")
+
+
+class ReaderInvite(BaseModel):
+    token_hash: str = Field(pattern=r"^[A-Za-z0-9_-]{16,256}$")
+
+
+def reader_landing():
+    href = contact_link()
+    contact = (f'<a href="{escape(href, quote=True)}">שליחת מייל לבקשת הרשאה</a>'
+               if href else "לבקשת הרשאה, פנו למנהל האתר.")
+    html = Path(__file__).with_name("reader_login.html").read_text(encoding="utf-8")
+    return HTMLResponse(html.replace("{{CONTACT}}", contact), headers=READER_HEADERS)
+
+
+def require_json(request: Request):
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(415, "JSON required")
+
+
+@app.post("/api/reader/auth/code", dependencies=[Depends(require_json)])
+def reader_send_code(payload: ReaderEmail):
+    result = auth_call("otp", {"email": payload.email.strip(), "create_user": False})
+    if result.status_code >= 500:
+        raise HTTPException(503, "Reader sign-in unavailable")
+    return JSONResponse({"accepted": True}, headers=READER_HEADERS)
+
+
+def reader_session(payload):
+    result = auth_call("verify", payload)
+    if result.status_code >= 500:
+        raise HTTPException(503, "Reader sign-in unavailable")
+    if result.status_code != 200:
+        raise HTTPException(401, "Invalid or expired code")
+    data = result.json()
+    user_id = (data.get("user") or {}).get("id")
+    if not user_id or not reader_allowed(user_id):
+        raise HTTPException(403, "Reader access not granted")
+    response = JSONResponse({"ok": True}, headers=READER_HEADERS)
+    response.set_cookie(COOKIE, data["access_token"], max_age=min(int(data["expires_in"]), 3600),
+                        secure=True, httponly=True, samesite="strict")
+    return response
+
+
+@app.post("/api/reader/auth/verify", dependencies=[Depends(require_json)])
+def reader_verify(payload: ReaderCode):
+    return reader_session({"email": payload.email.strip(), "token": payload.token, "type": "email"})
+
+
+@app.post("/api/reader/auth/invite", dependencies=[Depends(require_json)])
+def reader_accept_invite(payload: ReaderInvite):
+    return reader_session({"token_hash": payload.token_hash, "type": "invite"})
+
+
+@app.post("/api/reader/auth/logout", dependencies=[Depends(require_json)])
+def reader_logout():
+    response = JSONResponse({"ok": True}, headers=READER_HEADERS)
+    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict")
+    return response
 READER_FIELDS = (
     "source_chat_id,source_message_id,sent_at,original_text,translated_text,"
     "translation_status,matched_keywords,media_type"
@@ -187,7 +255,7 @@ def reader_row(row: dict) -> dict:
 
 @app.get("/api/reader/neighbors")
 def reader_neighbors(
-    _admin: Annotated[str, Depends(require_admin)],
+    _reader: Annotated[str, Depends(require_reader)],
     channel: Annotated[int, Query(ge=-(2**63), lt=2**63)],
     message: Annotated[int, Query(gt=0, lt=2**63)],
 ) -> JSONResponse:
@@ -216,8 +284,15 @@ def reader_neighbors(
     )
 
 
+@app.get("/", response_class=HTMLResponse)
 @app.get("/reader", response_class=HTMLResponse)
-async def reader_page(_admin: Annotated[str, Depends(require_admin)]) -> HTMLResponse:
+def reader_page(request: Request) -> Response:
+    try:
+        require_reader(request)
+    except HTTPException as exc:
+        if exc.status_code not in (401, 403):
+            raise
+        return reader_landing()
     return HTMLResponse(
         Path(__file__).with_name("reader.html").read_text(encoding="utf-8"),
         headers=READER_HEADERS,
@@ -225,7 +300,7 @@ async def reader_page(_admin: Annotated[str, Depends(require_admin)]) -> HTMLRes
 
 
 @app.get("/api/reader/channels")
-async def reader_channels(_admin: Annotated[str, Depends(require_admin)]) -> JSONResponse:
+async def reader_channels(_reader: Annotated[str, Depends(require_reader)]) -> JSONResponse:
     try:
         config = await get_admin_store().get_configuration()
         channels = [
@@ -242,7 +317,7 @@ async def reader_channels(_admin: Annotated[str, Depends(require_admin)]) -> JSO
 
 @app.get("/api/reader/messages")
 def reader_messages(
-    _admin: Annotated[str, Depends(require_admin)],
+    _reader: Annotated[str, Depends(require_reader)],
     channel: Annotated[str, Query(max_length=20)],
     before: Annotated[str | None, Query(max_length=150)] = None,
 ) -> JSONResponse:
