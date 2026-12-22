@@ -44,6 +44,8 @@ class ReaderTests(unittest.TestCase):
             for path in ("/", "/reader"):
                 page = visitor.get(path)
                 self.assertIn("mailto:access@example.com", page.text)
+                self.assertIn('id="copy-email"', page.text)
+                self.assertIn('href="/admin">כניסת מנהל</a>', page.text)
                 self.assertNotIn("ארכיון קריאה", page.text)
         self.assertEqual(self.client.get("/reader").status_code, 200)
         self.assertEqual(self.client.get("/admin").status_code, 401)

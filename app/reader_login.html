@@ -12,6 +12,8 @@ form{display:grid;gap:.5rem;margin-top:.75rem}input,button{font:inherit;padding:
 <main>
 <h1>גישה בהזמנה בלבד</h1>
 <p>{{CONTACT}}</p>
+<p><a href="/admin">כניסת מנהל</a></p>
+<p id="copy-status" role="status" hidden></p>
 <details id="signin">
 <summary>כניסה למשתמשים מורשים</summary>
 <form id="send">
@@ -29,6 +31,18 @@ form{display:grid;gap:.5rem;margin-top:.75rem}input,button{font:inherit;padding:
 <p id="status" role="status"></p>
 </main>
 <script>
+document.querySelector('#copy-email')?.addEventListener('click', async () => {
+  const address = decodeURIComponent(document.querySelector('#access-email')
+    .getAttribute('href').slice('mailto:'.length).split('?')[0]);
+  const notice = document.querySelector('#copy-status');
+  notice.hidden = false;
+  try {
+    await navigator.clipboard.writeText(address);
+    notice.textContent = 'כתובת המייל הועתקה.';
+  } catch {
+    notice.textContent = 'לא ניתן להעתיק אוטומטית. אפשר להעתיק ידנית: ' + address;
+  }
+});
 const statusLine = document.querySelector('#status');
 const email = () => document.querySelector('#email').value;
 const hash = new URLSearchParams(location.hash.slice(1));

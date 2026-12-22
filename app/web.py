@@ -192,7 +192,8 @@ class ReaderInvite(BaseModel):
 
 def reader_landing():
     href = contact_link()
-    contact = (f'<a href="{escape(href, quote=True)}">שליחת מייל לבקשת הרשאה</a>'
+    contact = (f'<a id="access-email" href="{escape(href, quote=True)}">שליחת מייל לבקשת הרשאה</a> '
+               '<button type="button" id="copy-email">העתקת כתובת</button>'
                if href else "לבקשת הרשאה, פנו למנהל האתר.")
     html = Path(__file__).with_name("reader_login.html").read_text(encoding="utf-8")
     return HTMLResponse(html.replace("{{CONTACT}}", contact), headers=READER_HEADERS)
