@@ -73,6 +73,9 @@
       </form>
       <p id="readers-status" role="status"></p>
       <table><thead><tr><th>מייל</th><th>סטטוס</th><th>פעולה</th></tr></thead><tbody id="reader-rows"></tbody></table>
+      <div class="section-head"><h3>בקשות גישה</h3><button id="refresh-requests" type="button" class="secondary">רענן בקשות</button></div>
+      <p id="requests-status" role="status"></p>
+      <table><thead><tr><th>מייל</th><th>סטטוס</th><th>פעולות</th></tr></thead><tbody id="request-rows"></tbody></table>
     </section>
   </main>
   <script>
@@ -117,6 +120,42 @@
       },'ההזמנה נשלחה והרשאת הקריאה נשמרה.');
     };
     readerAction(()=>{});
+    let requestsBusy=false;
+    async function updateRequests(request, decision){
+      if(requestsBusy)return;
+      requestsBusy=true;
+      const notice=document.getElementById('requests-status');
+      notice.textContent='טוען בקשות…';
+      let message='';
+      try{
+        if(request){
+          await api('/api/admin/reader-requests/'+encodeURIComponent(request.id)+'/'+decision,{method:'POST'});
+          message=decision==='approve'?'ההזמנה נשלחה והרשאת הקריאה נשמרה.':'הבקשה נדחתה.';
+          if(decision==='approve')readerAction(()=>{});
+        }
+      }catch(error){message=error.message}
+      try{
+        const requests=await api('/api/admin/reader-requests');
+        document.getElementById('request-rows').replaceChildren(...requests.map(request=>{
+          const row=document.createElement('tr'), actions=document.createElement('td');
+          if(request.status==='pending'){
+            actions.append(button('אשר ושלח הזמנה','',()=>{
+              if(confirm('להזמין את '+request.email+' ולתת גישה לכל הארכיון?'))updateRequests(request,'approve');
+            }),button('דחה','secondary',()=>{
+              if(confirm('לדחות את הבקשה של '+request.email+'?'))updateRequests(request,'reject');
+            }));
+          }
+          row.append(textCell(request.email),textCell(
+            ({pending:'ממתינה',processing:'בעיבוד',review:'נדרשת בדיקה ידנית'})[request.status]
+          ),actions);
+          return row;
+        }));
+        notice.textContent=message||(!requests.length?'אין בקשות ממתינות.':'');
+      }catch(error){notice.textContent=[message,error.message].filter(Boolean).join(' ')}
+      finally{requestsBusy=false}
+    }
+    document.getElementById('refresh-requests').onclick=()=>updateRequests();
+    updateRequests();
     const stateLabel=value=>({ready:'מוכן',syncing:'מסנכרן',starting:'מתחיל',initialized:'אותחל',error:'שגיאה',stopped:'עצור'})[value]||value||'לא ידוע';
     const formatTime=value=>value?value.replace('T',' ').replace(/\.\d+(?=[+-])?/,''):'—';
     function metric(label,value){const box=document.createElement('div');box.className='metric';const labelEl=document.createElement('div');labelEl.className='metric-label';labelEl.textContent=label;const valueEl=document.createElement('div');valueEl.className='metric-value';valueEl.textContent=value??'—';box.append(labelEl,valueEl);return box;}

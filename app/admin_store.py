@@ -40,6 +40,34 @@ class SupabaseAdminStore:
             {"user_id": user_id}, on_conflict="user_id", ignore_duplicates=True
         ).execute()
 
+    def request_reader_access(self, email: str) -> None:
+        self.client.table("reader_access_requests").upsert(
+            {"email": email}, on_conflict="email", ignore_duplicates=True
+        ).execute()
+
+    def list_reader_requests(self) -> list[dict]:
+        return (self.client.table("reader_access_requests")
+                .select("id,email,status,created_at")
+                .in_("status", ["pending", "processing", "review"])
+                .order("created_at").order("id").limit(100).execute().data)
+
+    def transition_reader_request(self, request_id: str, before: str, after: str) -> list[dict]:
+        return (self.client.table("reader_access_requests").update({"status": after})
+                .eq("id", request_id).eq("status", before).execute().data)
+
+    def approve_reader_request(self, request_id: str) -> bool:
+        rows = self.transition_reader_request(request_id, "pending", "processing")
+        if not rows:
+            return False
+        try:
+            self.invite_reader(rows[0]["email"])
+        except Exception:
+            # Invitation delivery may already have started. Do not allow a blind retry.
+            self.transition_reader_request(request_id, "processing", "review")
+            raise
+        self.transition_reader_request(request_id, "processing", "approved")
+        return True
+
     def invite_reader(self, email: str) -> dict:
         user = self.client.auth.admin.invite_user_by_email(email).user
         if not user:

@@ -11,6 +11,12 @@ form{display:grid;gap:.5rem;margin-top:.75rem}input,button{font:inherit;padding:
 </style>
 <main>
 <h1>גישה בהזמנה בלבד</h1>
+<form id="request-access">
+<label for="request-email">כתובת מייל לבקשת גישה</label>
+<input id="request-email" type="email" dir="ltr" required maxlength="254" autocomplete="email">
+<button type="submit">שליחת בקשת גישה</button>
+</form>
+<p id="request-status" role="status"></p>
 <p>{{CONTACT}}</p>
 <p><a href="/admin">כניסת מנהל</a></p>
 <p id="copy-status" role="status" hidden></p>
@@ -31,6 +37,23 @@ form{display:grid;gap:.5rem;margin-top:.75rem}input,button{font:inherit;padding:
 <p id="status" role="status"></p>
 </main>
 <script>
+document.querySelector('#request-access').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  const notice = document.querySelector('#request-status');
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/reader/access-requests', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({email:document.querySelector('#request-email').value})
+    });
+    if (!response.ok) throw new Error();
+    notice.textContent = 'תודה. אם הבקשה תאושר, תישלח הזמנה למייל.';
+    event.target.reset();
+  } catch {
+    notice.textContent = 'לא הצלחנו לשמור את הבקשה. אפשר לנסות שוב או לפנות במייל.';
+  } finally {button.disabled = false;}
+};
 document.querySelector('#copy-email')?.addEventListener('click', async () => {
   const address = decodeURIComponent(document.querySelector('#access-email')
     .getAttribute('href').slice('mailto:'.length).split('?')[0]);

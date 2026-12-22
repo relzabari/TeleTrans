@@ -184,6 +184,13 @@ class ReaderEmail(BaseModel):
     email: str = Field(min_length=3, max_length=254)
 
 
+def valid_reader_email(value: str) -> str:
+    email = value.strip()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        raise HTTPException(422, "כתובת המייל אינה תקינה")
+    return email
+
+
 class ReaderCode(ReaderEmail):
     token: str = Field(pattern=r"^[0-9]{6,10}$")
 
@@ -206,6 +213,44 @@ def require_json(request: Request):
         raise HTTPException(415, "JSON required")
 
 
+@app.post("/api/reader/access-requests", dependencies=[Depends(require_json)])
+def submit_reader_request(payload: ReaderEmail):
+    email = valid_reader_email(payload.email).lower()
+    try:
+        get_admin_store().request_reader_access(email)
+    except Exception:
+        raise HTTPException(503, "לא ניתן לשמור את הבקשה כרגע") from None
+    return JSONResponse({"accepted": True}, status_code=202, headers=READER_HEADERS)
+
+
+@app.get("/api/admin/reader-requests")
+def admin_reader_requests(_admin: Annotated[str, Depends(require_admin)]):
+    try:
+        rows = get_admin_store().list_reader_requests()
+    except Exception:
+        raise HTTPException(503, "לא ניתן לטעון את הבקשות") from None
+    return JSONResponse(rows, headers=READER_HEADERS)
+
+
+@app.post("/api/admin/reader-requests/{request_id}/{action}",
+          dependencies=[Depends(require_json)])
+def decide_reader_request(request_id: UUID, action: str,
+                          _admin: Annotated[str, Depends(require_admin)]):
+    if action not in {"approve", "reject"}:
+        raise HTTPException(404, "פעולה לא מוכרת")
+    try:
+        store = get_admin_store()
+        if action == "approve":
+            changed = store.approve_reader_request(str(request_id))
+        else:
+            changed = store.transition_reader_request(str(request_id), "pending", "rejected")
+    except Exception:
+        raise HTTPException(503, "הפעולה לא הושלמה. רענן ובדוק את מצב הבקשה לפני ניסיון נוסף.") from None
+    if not changed:
+        raise HTTPException(409, "הבקשה כבר אינה ממתינה")
+    return Response(status_code=204, headers=READER_HEADERS)
+
+
 @app.get("/api/admin/readers")
 def admin_readers(_admin: Annotated[str, Depends(require_admin)]):
     try:
@@ -218,9 +263,7 @@ def admin_readers(_admin: Annotated[str, Depends(require_admin)]):
 
 @app.post("/api/admin/readers", dependencies=[Depends(require_json)])
 def admin_invite_reader(payload: ReaderEmail, _admin: Annotated[str, Depends(require_admin)]):
-    email = payload.email.strip()
-    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
-        raise HTTPException(422, "כתובת המייל אינה תקינה")
+    email = valid_reader_email(payload.email)
     try:
         reader = get_admin_store().invite_reader(email)
         return JSONResponse(reader, status_code=201, headers=READER_HEADERS)

@@ -195,5 +195,13 @@ account to grant access without a new invitation. If an invitation succeeds but 
 the grant fails, use the reported UUID to add the grant after fixing the
 database permissions; do not send a duplicate invitation.
 
+Apply `supabase/migrations/007_reader_access_requests.sql` before deploying
+the public access form. The form stores a single request per normalized
+email and sends no email. Review pending requests in Admin. Approval sends
+an invite and grants archive access; rejection does neither. Requests whose
+approval was interrupted or failed may appear as processing or needing
+review. Check Supabase Auth and the reader grant before retrying manually.
+Existing accounts can be granted access from the reader list without a new invite.
+
 For local checks without starting the Telegram bot or querying Supabase, run
 `python -m unittest discover -s tests -p test_reader.py -v`.
