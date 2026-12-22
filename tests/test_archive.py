@@ -8,6 +8,49 @@ from app.archive import MessageArchive
 
 
 class MessageArchiveTests(unittest.IsolatedAsyncioTestCase):
+    async def test_glossary_applies_only_to_new_archive_rows_when_enabled(self):
+        client = Mock()
+        rows = {}
+
+        def upsert(row, *, on_conflict, ignore_duplicates=False):
+            self.assertEqual(on_conflict, "source_chat_id,source_message_id")
+            key = (row["source_chat_id"], row["source_message_id"])
+            if not ignore_duplicates or key not in rows:
+                rows[key] = row
+            return Mock()
+
+        client.table.return_value.upsert.side_effect = upsert
+        original, baseline = "عاجل| خبر", "שבירה| חדשות"
+        old = SimpleNamespace(chat_id=-10042, id=5)
+        new = SimpleNamespace(chat_id=-10042, id=6)
+        await MessageArchive(client).save(old, original, "translated", baseline)
+        enabled = MessageArchive(client, glossary_enabled=True)
+        await enabled.save(old, original, "translated", baseline)
+        await enabled.save(new, original, "translated", baseline)
+        self.assertEqual(rows[-10042, 5]["translated_text"], baseline)
+        self.assertEqual(rows[-10042, 6]["translated_text"], "דחוף | חדשות")
+
+    async def test_glossary_does_not_change_telegram_text_or_keyword_matching(self):
+        from app.telegram_client import process_message
+
+        db = Mock()
+        event = SimpleNamespace(chat_id=-10042, id=5, raw_text="عاجل| خبر",
+                                get_chat=AsyncMock(return_value=SimpleNamespace(title="source")))
+        config = SimpleNamespace(destination="normal", important_destination="important",
+                                 important_keywords=["דחוף"])
+        with (
+            patch("app.telegram_client.is_arabic_text", return_value=True),
+            patch("app.telegram_client.translate_with_retry",
+                  AsyncMock(side_effect=["שבירה| חדשות", "מקור"])),
+            patch("app.telegram_client.send_text_chunks", new_callable=AsyncMock) as send,
+        ):
+            await process_message(Mock(), config, event, archive=MessageArchive(db, glossary_enabled=True))
+        send.assert_awaited_once()
+        self.assertIn("שבירה| חדשות", send.await_args.args[2])
+        row = db.table.return_value.upsert.call_args.args[0]
+        self.assertEqual(row["translated_text"], "דחוף | חדשות")
+        self.assertEqual(row["matched_keywords"], [])
+
     def test_enabled_archive_constructs_real_sync_client_without_network(self):
         from supabase import Client
 

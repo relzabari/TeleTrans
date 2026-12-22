@@ -20,10 +20,16 @@ class Preview(BaseHTTPRequestHandler):
             pairs = {"-1001": ("افتتحت المكتبة صباح اليوم", "הספרייה נפתחה הבוקר"),
                      "-1002": ("وصل القطار إلى المحطة", "הרכבת הגיעה לתחנה")}
             data = {"messages": [], "before": None}
-            if channel in pairs:
-                original, translated = pairs[channel]
+            selected = pairs if channel == "all" else (
+                {"-1002": pairs["-1002"]} if channel == "important" else
+                {channel: pairs[channel]} if channel in pairs else {}
+            )
+            for source, (original, translated) in reversed(list(selected.items())):
                 data["messages"].append(dict(original_text=original,
-                    translated_text=translated, sent_at="2026-01-01T08:00:00Z",
+                    source_chat_id=source,
+                    matched_keywords=["רכבת"] if source == "-1002" else [],
+                    translated_text=translated,
+                    sent_at="2026-01-01T09:00:00Z" if source == "-1002" else "2026-01-01T08:00:00Z",
                     translation_status="translated"))
             kind = "application/json"
         else:

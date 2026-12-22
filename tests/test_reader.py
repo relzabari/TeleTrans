@@ -1,4 +1,5 @@
 import unittest
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -41,20 +42,38 @@ class ReaderTests(unittest.TestCase):
     def test_messages_filter_and_cursor(self):
         store, query = Mock(), Mock()
         store.client.table.return_value.select.return_value.eq.return_value = query
-        query.lt.return_value = query
-        query.order.return_value.limit.return_value.execute.return_value.data = [
-            {"source_message_id": i, "original_text": "مرحبا", "translated_text": "שלום"}
+        query.or_.return_value = query
+        query.order.return_value = query
+        query.limit.return_value.execute.return_value.data = [
+            {"source_chat_id": -1001, "sent_at": "2026-01-01T00:00:00+00:00",
+             "source_message_id": i, "original_text": "مرحبا", "translated_text": "שלום"}
             for i in range(41, 10, -1)
         ]
         with patch("app.web.get_admin_store", return_value=store):
-            response = self.client.get("/api/reader/messages?channel=-1001&before=42",
-                                       auth=self.credentials)
+            response = self.client.get("/api/reader/messages", auth=self.credentials,
+                                       params={"channel": "-1001", "before": json.dumps(
+                                           ["2026-01-01T00:00:00+00:00", -1001, 42])})
         store.client.table.return_value.select.return_value.eq.assert_called_once_with(
             "source_chat_id", -1001)
-        query.lt.assert_called_once_with("source_message_id", 42)
+        self.assertIn("source_message_id.lt.42", query.or_.call_args.args[0])
+        self.assertEqual(query.order.call_args_list[0].args, ("sent_at",))
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         data = response.json()
         self.assertEqual(len(data["messages"]), 30)
-        self.assertEqual(data["before"], "12")
-        self.assertEqual(data["messages"][0]["source_message_id"], "12")
+        self.assertEqual(json.loads(data["before"])[-1], 12)
+        self.assertEqual(data["messages"][0]["source_message_id"], "41")
         self.assertEqual(data["messages"][-1]["translated_text"], "שלום")
+
+    def test_combined_views(self):
+        store = Mock()
+        query = store.client.table.return_value.select.return_value
+        query.neq.return_value = query
+        query.order.return_value = query
+        query.limit.return_value.execute.return_value.data = []
+        with patch("app.web.get_admin_store", return_value=store):
+            for channel in ("all", "important"):
+                response = self.client.get("/api/reader/messages", auth=self.credentials,
+                                           params={"channel": channel})
+                self.assertEqual(response.json(), {"messages": [], "before": None})
+        query.eq.assert_not_called()
+        query.neq.assert_called_once_with("matched_keywords", "{}")

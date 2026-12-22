@@ -148,6 +148,13 @@ timeout and may add processing latency while enabled.
 To roll back, set `MESSAGE_ARCHIVE_ENABLED=false` and restart. Existing archive
 rows are retained.
 
+Set `ARCHIVE_GLOSSARY_ENABLED=true` and restart to apply the Arabic-anchored
+glossary to new archived translations only (requires the archive flag too).
+While enabled, duplicate archive keys are ignored rather than updated, even
+when the original row had a failed translation. Telegram posts and keyword
+matching continue to use the unmodified translation. Set the glossary flag
+to `false` to stop applying it to new rows; this does not undo saved corrections.
+
 ## Private archive reader
 
 Open `/reader` on the TeleTrans service and sign in with the existing admin

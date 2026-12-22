@@ -3,12 +3,15 @@ import logging
 import os
 from typing import Any
 
+from app.translation_glossary import apply_glossary
+
 logger = logging.getLogger(__name__)
 
 
 class MessageArchive:
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, *, glossary_enabled: bool = False) -> None:
         self.client = client
+        self.glossary_enabled = glossary_enabled
 
     @classmethod
     def from_environment(cls, url: str | None, key: str | None):
@@ -19,9 +22,10 @@ class MessageArchive:
                 raise ValueError("Missing Supabase configuration")
             from supabase import ClientOptions, create_client
 
-            return cls(create_client(url, key, options=ClientOptions(
-                postgrest_client_timeout=3
-            )))
+            return cls(
+                create_client(url, key, options=ClientOptions(postgrest_client_timeout=3)),
+                glossary_enabled=os.getenv("ARCHIVE_GLOSSARY_ENABLED", "").strip().lower() == "true",
+            )
         except Exception as exc:
             logger.warning("Message archive unavailable at startup (%s)", type(exc).__name__)
             return None
@@ -55,6 +59,13 @@ class MessageArchive:
             )
 
     def _upsert(self, row: dict) -> None:
+        options = {}
+        if self.glossary_enabled:
+            if row["translation_status"] == "translated" and row["translated_text"]:
+                row = {**row, "translated_text": apply_glossary(
+                    row["original_text"], row["translated_text"]
+                )}
+            options["ignore_duplicates"] = True
         self.client.table("message_archive").upsert(
-            row, on_conflict="source_chat_id,source_message_id"
+            row, on_conflict="source_chat_id,source_message_id", **options
         ).execute()

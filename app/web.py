@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import json
 import os
 import secrets
+from datetime import datetime
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -201,27 +203,58 @@ async def reader_channels(_admin: Annotated[str, Depends(require_admin)]) -> JSO
 @app.get("/api/reader/messages")
 def reader_messages(
     _admin: Annotated[str, Depends(require_admin)],
-    channel: Annotated[int, Query(ge=-(2**63), le=2**63-1)],
-    before: Annotated[int | None, Query(gt=0, le=2**63-1)] = None,
+    channel: Annotated[str, Query(max_length=20)],
+    before: Annotated[str | None, Query(max_length=150)] = None,
 ) -> JSONResponse:
     try:
-        query = get_admin_store().client.table("message_archive").select(
-            "source_message_id,sent_at,original_text,translated_text,"
-            "translation_status,matched_keywords,media_type"
-        ).eq("source_chat_id", channel)
+        source = None if channel in {"all", "important"} else int(channel)
+        if source is not None and not -(2**63) <= source < 2**63:
+            raise ValueError
+        cursor = None
         if before is not None:
-            query = query.lt("source_message_id", before)
-        rows = query.order("source_message_id", desc=True).limit(31).execute().data
+            sent, chat, message = json.loads(before)
+            sent = datetime.fromisoformat(sent).isoformat() if sent is not None else None
+            if type(chat) is not int or type(message) is not int:
+                raise ValueError
+            if not -(2**63) <= chat < 2**63 or not 0 < message < 2**63:
+                raise ValueError
+            cursor = sent, chat, message
+    except (ValueError, TypeError):
+        raise HTTPException(422, "Invalid archive filter or cursor") from None
+    try:
+        query = get_admin_store().client.table("message_archive").select(
+            "source_chat_id,source_message_id,sent_at,original_text,translated_text,"
+            "translation_status,matched_keywords,media_type"
+        )
+        if source is not None:
+            query = query.eq("source_chat_id", source)
+        if channel == "important":
+            query = query.neq("matched_keywords", "{}")
+        if cursor:
+            sent, chat, message = cursor
+            identity = f"source_chat_id.lt.{chat},and(source_chat_id.eq.{chat},source_message_id.lt.{message})"
+            if sent is None:
+                query = query.is_("sent_at", "null").or_(identity)
+            else:
+                query = query.or_(
+                    f'sent_at.lt."{sent}",sent_at.is.null,and(sent_at.eq."{sent}",or({identity}))'
+                )
+        rows = (query.order("sent_at", desc=True, nullsfirst=False)
+                .order("source_chat_id", desc=True).order("source_message_id", desc=True)
+                .limit(31).execute().data)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(503, "Archive messages unavailable") from exc
     page = rows[:30]
-    for row in page:
-        row["source_message_id"] = str(row["source_message_id"])
+    next_cursor = None
+    if len(rows) > 30:
+        last = page[-1]
+        next_cursor = json.dumps([last["sent_at"], last["source_chat_id"], last["source_message_id"]])
     return JSONResponse(
-        {"messages": list(reversed(page)),
-         "before": page[-1]["source_message_id"] if len(rows) > 30 else None},
+        {"messages": [{**row, "source_chat_id": str(row["source_chat_id"]),
+                       "source_message_id": str(row["source_message_id"])} for row in page],
+         "before": next_cursor},
         headers=READER_HEADERS,
     )
 
