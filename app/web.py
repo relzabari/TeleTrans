@@ -232,6 +232,17 @@ def admin_invite_reader(payload: ReaderEmail, _admin: Annotated[str, Depends(req
         raise HTTPException(503, "שליחת ההזמנה נכשלה. בדוק את הגדרות המייל ואם כבר קיים חשבון לכתובת.") from None
 
 
+@app.post("/api/admin/readers/{user_id}/restore", dependencies=[Depends(require_json)])
+def admin_restore_reader(user_id: UUID, _admin: Annotated[str, Depends(require_admin)]):
+    try:
+        get_admin_store().restore_reader(str(user_id))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "לא ניתן להחזיר את ההרשאה. ודא שהחשבון עדיין קיים.") from None
+    return Response(status_code=204, headers=READER_HEADERS)
+
+
 @app.post("/api/admin/readers/{user_id}/revoke", dependencies=[Depends(require_json)])
 def admin_revoke_reader(user_id: UUID, _admin: Annotated[str, Depends(require_admin)]):
     try:

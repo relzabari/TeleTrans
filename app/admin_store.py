@@ -15,18 +15,30 @@ class SupabaseAdminStore:
         self.client = create_client(url, key)
 
     def list_readers(self) -> list[dict]:
-        readers = []
+        granted = set()
         offset = 0
         while True:
             rows = (self.client.table("reader_members").select("user_id")
                     .order("user_id").range(offset, offset + 99).execute().data)
-            for row in rows:
-                user = self.client.auth.admin.get_user_by_id(row["user_id"]).user
-                readers.append({"id": row["user_id"], "email": user.email if user else None,
-                                "signed_in": bool(user and user.last_sign_in_at)})
+            granted.update(str(row["user_id"]) for row in rows)
             if len(rows) < 100:
-                return readers
+                break
             offset += len(rows)
+        readers = []
+        page = 1
+        while True:
+            users = self.client.auth.admin.list_users(page=page, per_page=100)
+            readers.extend({"id": str(user.id), "email": user.email,
+                            "signed_in": bool(user.last_sign_in_at),
+                            "has_access": str(user.id) in granted} for user in users)
+            if len(users) < 100:
+                return readers
+            page += 1
+
+    def restore_reader(self, user_id: str) -> None:
+        self.client.table("reader_members").upsert(
+            {"user_id": user_id}, on_conflict="user_id", ignore_duplicates=True
+        ).execute()
 
     def invite_reader(self, email: str) -> dict:
         user = self.client.auth.admin.invite_user_by_email(email).user

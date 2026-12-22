@@ -49,3 +49,28 @@ class ReaderManagementTests(unittest.TestCase):
         store.revoke_reader(UID)
         table.delete.return_value.eq.assert_called_once_with("user_id", UID)
         client.auth.admin.delete_user.assert_not_called()
+
+    def test_existing_accounts_can_be_listed_and_restored_without_invite(self):
+        from types import SimpleNamespace
+
+        with patch("supabase.create_client") as factory:
+            store = SupabaseAdminStore("url", "key")
+        client = factory.return_value
+        table = client.table.return_value
+        table.select.return_value.order.return_value.range.return_value.execute.return_value.data = []
+        client.auth.admin.list_users.return_value = [
+            SimpleNamespace(id=UID, email="a@example.com", last_sign_in_at=None)
+        ]
+        self.assertFalse(store.list_readers()[0]["has_access"])
+        browser = TestClient(app, base_url="https://testserver")
+        browser.cookies.set(COOKIE, "reader-token")
+        path = f"/api/admin/readers/{UID}/restore"
+        with (
+            patch.dict("os.environ", {"ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": "test"}),
+            patch("app.web.get_admin_store", return_value=store),
+        ):
+            self.assertEqual(browser.post(path, json={}).status_code, 401)
+            table.upsert.assert_not_called()
+            self.assertEqual(browser.post(path, json={}, auth=("admin", "test")).status_code, 204)
+        table.upsert.assert_called_once_with({"user_id": UID}, on_conflict="user_id", ignore_duplicates=True)
+        client.auth.admin.invite_user_by_email.assert_not_called()

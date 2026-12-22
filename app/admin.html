@@ -92,15 +92,17 @@
         const readers=await api('/api/admin/readers');
         const rows=readers.map(reader=>{
           const row=document.createElement('tr'), actions=document.createElement('td');
-          actions.append(button('בטל גישה','secondary',()=>{
-            if(!confirm('לבטל את גישת הקורא? החשבון לא יימחק.'))return;
-            readerAction(()=>api('/api/admin/readers/'+encodeURIComponent(reader.id)+'/revoke',{method:'POST'}),'הגישה בוטלה.');
+          const restore=!reader.has_access;
+          actions.append(button(restore?'החזר גישה':'בטל גישה','secondary',()=>{
+            if(!confirm(restore?'לתת לחשבון הזה גישה לכל הארכיון?':'לבטל את גישת הקורא? החשבון לא יימחק.'))return;
+            const action=restore?'restore':'revoke';
+            readerAction(()=>api('/api/admin/readers/'+encodeURIComponent(reader.id)+'/'+action,{method:'POST'}),restore?'הגישה הוחזרה.':'הגישה בוטלה.');
           }));
-          row.append(textCell(reader.email||reader.id),textCell(reader.signed_in?'מורשה — התחבר בעבר':'מורשה — טרם התחבר'),actions);
+          row.append(textCell(reader.email||reader.id),textCell(restore?'ללא גישה':reader.signed_in?'מורשה — התחבר בעבר':'מורשה — טרם התחבר'),actions);
           return row;
         });
         document.getElementById('reader-rows').replaceChildren(...rows);
-        readerStatus.textContent=message||(!readers.length?'אין קוראים מורשים.':'');
+        readerStatus.textContent=message||(!readers.length?'אין חשבונות.':'');
       }catch(error){readerStatus.textContent=error.message}
       finally{readersBusy=false}
     }
