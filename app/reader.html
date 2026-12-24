@@ -21,6 +21,15 @@ th{background:#e5efeb;color:#25463d}
 .neighbors-toggle{display:block;margin-top:.35rem;font-size:.875rem}
 .neighbors-panel>td{background:#f1f5f4}
 .neighbors-heading td{background:#e5efeb;font-weight:700}
+.chat-list{max-width:52rem;margin:1rem auto}
+.chat-day{text-align:center;margin:1rem 0;font-weight:700;color:#25463d}
+.chat-day span{display:inline-block;background:#e0ede8;border-radius:1rem;padding:.15rem .85rem}
+.chat-item{margin:.5rem 0 1rem;max-width:100%}
+.chat-meta{display:flex;flex-wrap:wrap;gap:.5rem;padding-inline:.4rem;color:#285a4e;font-size:.875rem}
+.chat-bubble{display:block;max-width:min(100%,44rem);text-align:start;background:#e1f2e9;border:1px solid #bed0c9;border-radius:.85rem;border-start-start-radius:.25rem;white-space:pre-wrap;overflow-wrap:anywhere;padding:.55rem .8rem}
+.chat-actions{margin-top:.35rem}
+.chat-actions button{margin:.15rem 0;margin-inline-end:.35rem;font-size:.875rem;min-height:2.75rem}
+.chat-context{border-inline-start:2px solid #a9bdb6;padding-inline-start:.75rem;margin-top:.5rem}
 </style>
 <main>
 <header><div class="brand" dir="ltr" style="text-align:right">TeleTrans</div><h1>ארכיון קריאה</h1>
@@ -28,6 +37,7 @@ th{background:#e5efeb;color:#25463d}
 <div class="controls"><label for="channels">ערוץ מקור</label><select id="channels" disabled></select><button id="refresh" type="button" disabled>רענון</button></div>
 <p id="filter-note" hidden>הודעות שסומנו לפי מילות המפתח בעת העיבוד. התצוגה אינה אישור מסירה לטלגרם.</p>
 <p id="status" role="status" aria-live="polite"></p>
+<button type="button" id="switch-view">עבור לתצוגת נייד</button>
 <button type="button" id="reader-logout">יציאה</button>
 <div class="table-scroll" role="region" aria-label="טבלת הודעות" tabindex="0">
 <table aria-label="הודעות מהארכיון">
@@ -35,6 +45,7 @@ th{background:#e5efeb;color:#25463d}
 <tbody id="messages"></tbody>
 </table>
 </div>
+<section id="chat-messages" class="chat-list" aria-label="הודעות בתצוגת שיחה" hidden></section>
 <button id="older" type="button" hidden>טעינת הודעות קודמות</button>
 </main>
 <script>
@@ -43,6 +54,23 @@ const list = document.querySelector('#messages'), older = document.querySelector
 const refresh = document.querySelector('#refresh');
 const date = new Intl.DateTimeFormat('he-IL', {dateStyle:'short',timeZone:'Asia/Jerusalem'});
 const clock = new Intl.DateTimeFormat('he-IL', {hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Jerusalem'});
+const chatList = document.querySelector('#chat-messages');
+const tableRegion = document.querySelector('.table-scroll');
+const switchView = document.querySelector('#switch-view');
+const compact = matchMedia('(max-width: 48rem), (max-width: 85rem) and (pointer: coarse)');
+let viewOverride = null, lastChatDay = null;
+function updateView() {
+  const mobile = viewOverride ?? compact.matches;
+  tableRegion.hidden = mobile;
+  chatList.hidden = !mobile;
+  switchView.textContent = mobile ? 'עבור לתצוגת מחשב' : 'עבור לתצוגת נייד';
+}
+switchView.onclick = () => {
+  viewOverride = chatList.hidden;
+  updateView();
+};
+compact.addEventListener('change', updateView);
+updateView();
 let cursor = null, generation = 0;
 const channelNames = new Map();
 function node(tag, value, cls) {
@@ -53,6 +81,95 @@ function node(tag, value, cls) {
 }
 function showChannel() {
   return ['all', 'important'].includes(picker.value);
+}
+function chatMessage(row, allowNeighbors = true) {
+  const item = node('article', null, 'chat-item');
+  const meta = node('div', null, 'chat-meta');
+  const time = new Date(row.sent_at);
+  meta.append(node('span', row.sent_at && !isNaN(time) ? clock.format(time) : 'שעה לא זמינה'));
+  if (showChannel()) meta.append(node('span', channelNames.get(row.source_chat_id) ?? row.source_chat_id));
+  if (row.matched_keywords?.length) meta.append(node('span', 'חשוב: ' + row.matched_keywords.join(', ')));
+  const bubble = node('button', null, 'chat-bubble');
+  bubble.type = 'button';
+  const actions = node('div', null, 'chat-actions');
+  const notice = node('p');
+  notice.setAttribute('role', 'status');
+  const copy = node('button', 'העתק');
+  const language = node('button');
+  copy.type = language.type = 'button';
+  let original = false;
+  function setActions(open) {
+    actions.hidden = !open;
+    bubble.setAttribute('aria-expanded', String(open));
+  }
+  function setText() {
+    const value = original ? row.original_text : row.translated_text;
+    bubble.textContent = value || (original ? 'אין טקסט מקורי.' :
+      row.translation_status === 'failed' ? 'התרגום נכשל.' : 'אין תרגום להודעה זו.');
+    bubble.dir = original ? 'auto' : 'rtl';
+    if (original) bubble.lang = 'ar';
+    else bubble.lang = 'he';
+    language.textContent = original ? 'הצג תרגום בעברית' : 'הצג מקור';
+    copy.disabled = !value;
+  }
+  bubble.onclick = () => { notice.textContent = ''; setActions(actions.hidden); };
+  language.onclick = () => {
+    original = !original; setText(); setActions(false); bubble.focus();
+  };
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(original ? row.original_text : row.translated_text);
+      notice.textContent = 'ההודעה הועתקה.';
+    } catch {
+      notice.textContent = 'לא ניתן להעתיק אוטומטית בדפדפן הזה.';
+    }
+  };
+  actions.append(copy, language);
+  const context = node('section', null, 'chat-context');
+  context.hidden = true;
+  if (allowNeighbors) {
+    const nearby = node('button', 'הצג הודעות סמוכות מאותו ערוץ');
+    nearby.type = 'button';
+    nearby.setAttribute('aria-expanded', 'false');
+    let request = 0;
+    nearby.onclick = async () => {
+      const current = ++request;
+      context.hidden = !context.hidden;
+      nearby.setAttribute('aria-expanded', String(!context.hidden));
+      nearby.textContent = context.hidden ? 'הצג הודעות סמוכות מאותו ערוץ' : 'הסתר הודעות סמוכות';
+      if (context.hidden) return;
+      context.textContent = 'טוען הודעות סמוכות…';
+      try {
+        const query = new URLSearchParams({channel:row.source_chat_id, message:row.source_message_id});
+        const data = await read('/api/reader/neighbors?' + query);
+        if (current !== request || !context.isConnected) return;
+        context.textContent = data.newer.length || data.older.length
+          ? 'הודעות סמוכות, לא בהכרח חלק מאותה שיחה.' : 'לא נמצאו הודעות סמוכות בארכיון.';
+        for (const [label, rows] of [['אחרי ההודעה',data.newer], ['לפני ההודעה',data.older]]) {
+          if (rows.length) context.append(node('h3', label), ...rows.map(r => chatMessage(r, false)));
+        }
+      } catch {
+        if (current === request) context.textContent = 'טעינת ההודעות הסמוכות נכשלה.';
+      }
+    };
+    actions.append(nearby);
+  }
+  setText(); setActions(false);
+  item.append(meta, bubble, actions, notice, context);
+  return item;
+}
+function appendChat(rows) {
+  for (const row of rows) {
+    const time = new Date(row.sent_at);
+    const day = row.sent_at && !isNaN(time) ? date.format(time) : 'תאריך לא ידוע';
+    if (day !== lastChatDay) {
+      const heading = node('h2', null, 'chat-day');
+      heading.append(node('span', day));
+      chatList.append(heading);
+      lastChatDay = day;
+    }
+    chatList.append(chatMessage(row));
+  }
 }
 function messageRow(row, allowNeighbors = true) {
   const item = node('tr');
@@ -138,7 +255,10 @@ async function load(previous = false) {
   const current = ++generation;
   document.querySelector('#filter-note').hidden = picker.value !== 'important';
   document.querySelector('#channel-column').hidden = !showChannel();
-  if (!previous) {cursor = null; list.replaceChildren(); older.hidden = true;}
+  if (!previous) {
+    cursor = null; list.replaceChildren(); chatList.replaceChildren();
+    lastChatDay = null; older.hidden = true;
+  }
   const query = new URLSearchParams({channel:picker.value});
   if (previous && cursor) query.set('before', cursor);
   older.disabled = true; statusLine.textContent = 'טוען הודעות…';
@@ -146,6 +266,7 @@ async function load(previous = false) {
     const data = await read('/api/reader/messages?' + query);
     if (current !== generation) return;
     list.append(...data.messages.map(row => messageRow(row)));
+    appendChat(data.messages);
     cursor = data.before; older.hidden = !cursor;
     statusLine.textContent = list.childElementCount ? '' : 'עדיין אין הודעות בארכיון לערוץ הזה.';
   } catch {
