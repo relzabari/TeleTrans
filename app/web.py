@@ -399,6 +399,7 @@ async def reader_channels(_reader: Annotated[str, Depends(require_reader)]) -> J
         config = await get_admin_store().get_configuration()
         channels = [
             {"id": str(row["source_chat_id"]),
+             "username": row["username"],
              "name": row.get("display_name") or row["username"]}
             for row in config["channels"] if row.get("source_chat_id") is not None
         ]

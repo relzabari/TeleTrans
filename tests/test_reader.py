@@ -90,7 +90,7 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertIn('dir="rtl"', page.text)
         self.assertEqual(channels.headers["Cache-Control"], "no-store")
-        self.assertEqual(channels.json(), [{"id": "-1001", "name": "מקור"}])
+        self.assertEqual(channels.json(), [{"id": "-1001", "name": "מקור", "username": "source"}])
 
     def test_messages_filter_and_cursor(self):
         store, query = Mock(), Mock()

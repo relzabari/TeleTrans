@@ -56,4 +56,16 @@ test('responsive override, day boundaries, and copying the displayed language', 
   assert.equal(copied, 'مرحبا');
   language.onclick();
   assert.equal(bubble.textContent, 'שלום');
+  vm.runInContext(`
+    picker.value = 'all';
+    channelUsernames.set('-10012345', 'ExampleChannel');
+    const linked = {...row, source_chat_id:'-10012345', source_message_id:'42'};
+    if (originalMessageLink(linked).href !== 'https://t.me/ExampleChannel/42') throw Error('public link');
+    picker.value = 'important';
+    channelUsernames.clear();
+    if (originalMessageLink(linked).href !== 'https://t.me/c/12345/42') throw Error('private link');
+    if (originalMessageLink({...linked, source_message_id:'0'})) throw Error('invalid message');
+    picker.value = '-10012345';
+    if (originalMessageLink(linked)) throw Error('single channel');
+  `, context);
 });

@@ -18,6 +18,7 @@ th{background:#e5efeb;color:#25463d}
 .copy{width:45%;white-space:pre-wrap;overflow-wrap:anywhere}
 .channel,.keywords{font-size:.875rem;color:#285a4e;white-space:normal}
 .keywords{display:block}
+.original-link{display:block;width:fit-content;margin-top:.35rem;color:#215c50;font-size:.875rem}
 .neighbors-toggle{display:block;margin-top:.35rem;font-size:.875rem}
 .neighbors-panel>td{background:#f1f5f4}
 .neighbors-heading td{background:#e5efeb;font-weight:700}
@@ -73,6 +74,7 @@ compact.addEventListener('change', updateView);
 updateView();
 let cursor = null, generation = 0;
 const channelNames = new Map();
+const channelUsernames = new Map();
 function node(tag, value, cls) {
   const element = document.createElement(tag);
   if (value != null) element.textContent = value;
@@ -81,6 +83,19 @@ function node(tag, value, cls) {
 }
 function showChannel() {
   return ['all', 'important'].includes(picker.value);
+}
+function originalMessageLink(row) {
+  if (!showChannel() || !/^[1-9]\d*$/.test(row.source_message_id)) return null;
+  const username = channelUsernames.get(row.source_chat_id)?.replace(/^@/, '');
+  const channel = /^-100([1-9]\d*)$/.exec(row.source_chat_id);
+  const path = username && /^[A-Za-z][A-Za-z0-9_]*$/.test(username)
+    ? username : channel ? 'c/' + channel[1] : null;
+  if (!path) return null;
+  const link = node('a', 'עבור להודעה המקורית', 'original-link');
+  link.href = 'https://t.me/' + path + '/' + row.source_message_id;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
 }
 function chatMessage(row, allowNeighbors = true) {
   const item = node('article', null, 'chat-item');
@@ -156,6 +171,8 @@ function chatMessage(row, allowNeighbors = true) {
   }
   setText(); setActions(false);
   item.append(meta, bubble, actions, notice, context);
+  const originalLink = originalMessageLink(row);
+  if (originalLink) bubble.after(originalLink);
   return item;
 }
 function appendChat(rows) {
@@ -183,6 +200,8 @@ function messageRow(row, allowNeighbors = true) {
   const translationText = row.translated_text ?? (row.translation_status === 'failed'
     ? 'התרגום נכשל.' : 'אין תרגום להודעה זו.');
   const translation = node('td', translationText, 'copy');
+  const originalLink = originalMessageLink(row);
+  if (originalLink) translation.append(originalLink);
   if (row.matched_keywords?.length) {
     translation.append(node('small', 'חשוב: ' + row.matched_keywords.join(', '), 'keywords'));
   }
@@ -282,9 +301,11 @@ async function loadChannels() {
     const channels = await read('/api/reader/channels');
     picker.replaceChildren();
     channelNames.clear();
+    channelUsernames.clear();
     for (const channel of [{id:'all', name:'הכל'}, {id:'important', name:'חשוב'}, ...channels]) {
       const option = node('option', channel.name); option.value = channel.id; picker.append(option);
       channelNames.set(channel.id, channel.name);
+      if (channel.username) channelUsernames.set(channel.id, channel.username);
     }
     picker.disabled = false; load();
   } catch {statusLine.textContent = 'טעינת הערוצים נכשלה. נסה לרענן.';}
